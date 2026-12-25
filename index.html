@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#140530">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="memeMusic">
+<title>memeMusic</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="home">
+  <header class="top">
+    <h1>memeMusic</h1>
+    <button id="importBtn" class="btn primary">＋ 譜面を読み込む</button>
+  </header>
+
+  <p id="empty" class="empty">
+    まだ曲がありません。<br>
+    友達から受け取った <b>.memechart</b> ファイルを<br>「譜面を読み込む」から選んでください。
+  </p>
+  <ul id="songList" class="list"></ul>
+
+  <section class="settings">
+    <h2>設定</h2>
+    <label class="row">
+      <span>タイミング補正<small>ノーツが遅い→＋ / 早い→−</small></span>
+      <output id="offsetVal">0 ms</output>
+    </label>
+    <input id="offset" type="range" min="-200" max="200" step="5" value="0">
+    <label class="row">
+      <span>CASUAL<small>空打ちでコンボが切れない</small></span>
+      <input id="casual" type="checkbox">
+    </label>
+  </section>
+  <input id="fileInput" type="file" multiple hidden>
+</main>
+
+<main id="detail" hidden>
+  <button id="backBtn" class="btn ghost">← 戻る</button>
+  <h2 id="detailTitle" class="song-title"></h2>
+  <p id="detailMeta" class="meta"></p>
+  <div id="diffList" class="diffs"></div>
+  <div class="detail-actions">
+    <button id="importBtn2" class="btn ghost">別の譜面を読み込む</button>
+    <button id="deleteBtn" class="btn danger">この曲を削除</button>
+  </div>
+</main>
+
+<div id="play" hidden>
+  <canvas id="stage"></canvas>
+</div>
+
+<main id="result" hidden>
+  <p id="resTitle" class="res-title"></p>
+  <p id="resDiff" class="res-diff"></p>
+  <div id="resRank" class="res-rank"></div>
+  <p id="resFlag" class="res-flag"></p>
+  <div class="res-score"><span id="resScore">0</span><em id="resNew" hidden>NEW RECORD!</em></div>
+  <dl class="res-stats">
+    <div><dt>ACCURACY</dt><dd id="resAcc"></dd></div>
+    <div><dt>MAX COMBO</dt><dd id="resCombo"></dd></div>
+    <div class="c-p"><dt>PERFECT</dt><dd id="resPERFECT"></dd></div>
+    <div class="c-g"><dt>GOOD</dt><dd id="resGOOD"></dd></div>
+    <div class="c-b"><dt>BAD</dt><dd id="resBAD"></dd></div>
+    <div class="c-m"><dt>MISS</dt><dd id="resMISS"></dd></div>
+  </dl>
+  <div class="res-actions">
+    <button id="retryBtn" class="btn primary">もう一度</button>
+    <button id="resBackBtn" class="btn ghost">難易度選択</button>
+    <button id="resHomeBtn" class="btn ghost">曲一覧</button>
+  </div>
+</main>
+
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
