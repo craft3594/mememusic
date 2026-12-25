@@ -18,6 +18,7 @@ const settings = {
   casual: false,
   speed: 6,
   toke: false,
+  gap: 3,
   load() {
     try {
       const s = JSON.parse(localStorage.getItem('settings') || '{}');
@@ -25,10 +26,11 @@ const settings = {
       this.casual = !!s.casual;
       this.speed = clamp(Number(s.speed) || 6, 1, 10);
       this.toke = !!s.toke;
+      this.gap = s.gap === undefined ? 3 : clamp(Math.round(Number(s.gap)) || 0, 0, 10);
     } catch (_) { /* 無視 */ }
   },
   save() {
-    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, casual: this.casual, speed: this.speed, toke: this.toke })); }
+    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, casual: this.casual, speed: this.speed, toke: this.toke, gap: this.gap })); }
     catch (_) { /* 無視 */ }
   },
 };
@@ -478,18 +480,20 @@ const S_FAR = 0.42;
 const NOTE_THICK = 34;
 const MISS_LATE = 0.14;
 let W = 1280;
-let NEAR_W = 720, LANE_W = 180, CX = 640, Y_TOP = 76, Y_HIT = 616;
+let NEAR_W = 720, LANE_W = 180, GAP = 0, CX = 640, Y_TOP = 76, Y_HIT = 616;
 let FALL_SEC = 1.7, K = 1;
 let SAFE = { t: 0, r: 0, b: 0, l: 0 };
 
 const sOf = (dt) => 1 / (1 + K * dt);
 const yOf = (s) => Y_TOP + (Y_HIT - Y_TOP) * (s - S_FAR) / (1 - S_FAR);
-const laneEdge = (i) => -NEAR_W / 2 + i * LANE_W;
+// 中央にすき間(GAP)を空けて、②③を左右の親指に近づける。NEAR_W はすき間込みの全幅
+const laneEdge = (i) => -NEAR_W / 2 + i * LANE_W + (i >= 2 ? GAP : 0);
 const laneCx = (i) => CX + laneEdge(i) + LANE_W / 2;
 
 function applyLayout() {
   NEAR_W = Math.min(W * 0.86, W - 2 * (Math.max(SAFE.l, SAFE.r) + 20));
-  LANE_W = NEAR_W / LANES;
+  GAP = NEAR_W * 0.03 * settings.gap;
+  LANE_W = (NEAR_W - GAP) / LANES;
   CX = W / 2;
   Y_TOP = 76 + SAFE.t;
   Y_HIT = H - 104 - SAFE.b;
@@ -702,7 +706,9 @@ const CHORD_GAP = 0.08; // 同時押しとみなす、2ノーツの時刻差(秒
 function resolveLane(x, y) {
   const yy = clamp(y, Y_TOP, Y_HIT);
   const s = S_FAR + (yy - Y_TOP) * (1 - S_FAR) / (Y_HIT - Y_TOP);
-  const pos = clamp(((x - CX) / s + NEAR_W / 2) / LANE_W, 0, LANES - 1e-6);
+  // 中央のすき間は、近い側のレーンのタップ範囲に含める
+  const u = (x - CX) / s;
+  const pos = clamp(u <= 0 ? Math.min((u + NEAR_W / 2) / LANE_W, 2 - 1e-6) : 2 + Math.max((u - GAP / 2) / LANE_W, 0), 0, LANES - 1e-6);
   const lane = Math.floor(pos), frac = pos - lane;
   const side = (th) => (frac < th ? lane - 1 : frac > 1 - th ? lane + 1 : -1);
   const valid = (l) => (l >= 0 && l < LANES ? l : -1);
@@ -837,8 +843,11 @@ function drawTrack(gm, t) {
   body.addColorStop(0.25, 'rgba(8,6,30,0.55)');
   body.addColorStop(1, 'rgba(24,14,60,0.78)');
   g.fillStyle = body;
-  poly([[CX + L * S_FAR, Y_TOP], [CX + R * S_FAR, Y_TOP], [CX + R * sBot, H], [CX + L * sBot, H]]);
-  g.fill();
+  const halves = GAP > 0 ? [[L, laneEdge(1) + LANE_W], [laneEdge(2), R]] : [[L, R]];
+  for (const [hl, hr] of halves) {
+    poly([[CX + hl * S_FAR, Y_TOP], [CX + hr * S_FAR, Y_TOP], [CX + hr * sBot, H], [CX + hl * sBot, H]]);
+    g.fill();
+  }
 
   // 押下中のレーンを光らせる
   for (let i = 0; i < LANES; i++) {
@@ -865,13 +874,17 @@ function drawTrack(gm, t) {
     if (y > H) continue;
     g.strokeStyle = `rgba(160,190,255,${0.05 + 0.1 * s})`;
     g.lineWidth = 1 + s;
-    g.beginPath(); g.moveTo(CX + L * s, y); g.lineTo(CX + R * s, y); g.stroke();
+    for (const [hl, hr] of halves) { g.beginPath(); g.moveTo(CX + hl * s, y); g.lineTo(CX + hr * s, y); g.stroke(); }
   }
 
-  // レーン区切り線
-  for (let i = 0; i <= LANES; i++) {
-    const e = laneEdge(i);
-    const edge = i === 0 || i === LANES;
+  // レーン区切り線（すき間があるときは②の右端と③の左端にそれぞれ引く）
+  const lines = [];
+  for (let i = 0; i < LANES; i++) lines.push(laneEdge(i));
+  lines.push(laneEdge(LANES - 1) + LANE_W);
+  if (GAP > 0) lines.push(laneEdge(1) + LANE_W);
+  for (const e of lines) {
+    const near = (v) => Math.abs(e - v) < 0.01;
+    const edge = near(L) || near(R) || (GAP > 0 && (near(laneEdge(2)) || near(laneEdge(1) + LANE_W)));
     g.strokeStyle = edge ? 'rgba(190,210,255,0.55)' : 'rgba(180,200,255,0.2)';
     g.lineWidth = edge ? 3 : 1.5;
     g.beginPath(); g.moveTo(CX + e * S_FAR, Y_TOP); g.lineTo(CX + e * sBot, H); g.stroke();
@@ -880,7 +893,9 @@ function drawTrack(gm, t) {
   // 判定ライン
   g.strokeStyle = 'rgba(255,255,255,0.7)';
   g.lineWidth = 4;
-  g.beginPath(); g.moveTo(CX + L - 10, Y_HIT); g.lineTo(CX + R + 10, Y_HIT); g.stroke();
+  for (const [hl, hr] of halves) {
+    g.beginPath(); g.moveTo(CX + hl - (hl === L ? 10 : 0), Y_HIT); g.lineTo(CX + hr + (hr === R ? 10 : 0), Y_HIT); g.stroke();
+  }
 }
 
 function drawNotes(gm, t) {
@@ -1145,6 +1160,15 @@ function bindUi() {
   spd.addEventListener('input', () => {
     settings.speed = Number(spd.value);
     spdVal.textContent = String(settings.speed);
+    settings.save();
+  });
+  const gp = $('gap'), gpVal = $('gapVal');
+  const gapLabel = () => (settings.gap === 0 ? 'なし' : String(settings.gap));
+  gp.value = settings.gap;
+  gpVal.textContent = gapLabel();
+  gp.addEventListener('input', () => {
+    settings.gap = Number(gp.value);
+    gpVal.textContent = gapLabel();
     settings.save();
   });
   const tk = $('toke');
