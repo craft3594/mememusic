@@ -36,15 +36,30 @@ const settings = {
 };
 
 // ── ハイスコア ──────────────────────────────────────────
+// 記録は譜面ID（ランキングと同じ、ノーツ内容のハッシュ）ごとに覚える。
+// 譜面を作り直すとIDが変わるので、古い譜面の記録は新しい譜面に表示されない。
 const highscore = {
-  key: (id, diff) => `hs:${id}:${diff}`,
-  load(id, diff) {
-    try { return JSON.parse(localStorage.getItem(this.key(id, diff))); } catch (_) { return null; }
+  key: (chartId) => `hs2:${chartId}`,
+  load(chartId, song, diff) {
+    try {
+      const v = localStorage.getItem(this.key(chartId));
+      if (v) return JSON.parse(v);
+      // 旧形式（曲名+長さ+難易度）の記録は、いま入っている譜面のものとして一度だけ引き継ぐ
+      const legacy = `hs:${song.id}:${diff}`;
+      const old = localStorage.getItem(legacy);
+      if (old) {
+        localStorage.setItem(this.key(chartId), old);
+        localStorage.removeItem(legacy);
+        return JSON.parse(old);
+      }
+    } catch (_) { /* 無視 */ }
+    return null;
   },
-  save(id, diff, score, acc, combo) {
-    const old = this.load(id, diff);
+  save(chartId, score, acc, combo) {
+    let old = null;
+    try { old = JSON.parse(localStorage.getItem(this.key(chartId))); } catch (_) { /* 無視 */ }
     if (old && old.score >= score) return false;
-    try { localStorage.setItem(this.key(id, diff), JSON.stringify({ score, acc, combo })); } catch (_) { /* 無視 */ }
+    try { localStorage.setItem(this.key(chartId), JSON.stringify({ score, acc, combo })); } catch (_) { /* 無視 */ }
     return true;
   },
 };
@@ -196,15 +211,16 @@ async function handleFiles(files) {
 }
 
 // ── 難易度選択 ──────────────────────────────────────────
-function openDetail(song) {
+async function openDetail(song) {
   currentSong = song;
+  const chartIds = await Promise.all(song.diffs.map((d) => chartIdOf(song, d)));
   $('detailTitle').textContent = song.title;
   $('detailMeta').textContent = `${fmtTime(song.duration)}  ·  BPM ${Math.round(song.bpm)}`;
   const box = $('diffList');
   box.textContent = '';
-  for (const d of song.diffs) {
+  for (const [i, d] of song.diffs.entries()) {
     const c = song.charts[d];
-    const hs = highscore.load(song.id, d);
+    const hs = highscore.load(chartIds[i], song, d);
     const b = document.createElement('button');
     b.className = 'diff-btn';
     b.style.setProperty('--c', DIFF_COLORS[d] || '#ccc');
@@ -308,17 +324,17 @@ async function syncName() {
 }
 
 // 譜面ID: 曲名・難易度・ノーツ内容のハッシュ。同じ .memechart なら全員同じ値になる
-const chartIdCache = new Map();
+const chartIdCache = new WeakMap(); // 譜面データ(オブジェクト)ごと。読み込み直して中身が変われば別のIDになる
 function chartIdOf(song, diff) {
-  const key = `${song.id}|${diff}`;
-  if (!chartIdCache.has(key)) {
-    chartIdCache.set(key, (async () => {
-      const text = `${song.title}\n${diff}\n${JSON.stringify(song.charts[diff].notes)}`;
+  const chart = song.charts[diff];
+  if (!chartIdCache.has(chart)) {
+    chartIdCache.set(chart, (async () => {
+      const text = `${song.title}\n${diff}\n${JSON.stringify(chart.notes)}`;
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
       return toHex(new Uint8Array(digest).slice(0, 16));
     })());
   }
-  return chartIdCache.get(key);
+  return chartIdCache.get(chart);
 }
 
 // 送信できなかったスコアは端末に保存し、次に起動/プレイしたときに再送する（譜面ごとにベストだけ）
@@ -599,6 +615,7 @@ async function startGame(song, diff) {
     return;
   }
 
+  const chartId = await chartIdOf(song, diff);
   game = null;
   show('play');
   await waitLandscape();
@@ -612,12 +629,12 @@ async function startGame(song, diff) {
   src.connect(audioCtx.destination);
 
   game = {
-    song, diff, star: chart.star, notes, idx: 0, active: [],
+    song, diff, chartId, star: chart.star, notes, idx: 0, active: [],
     score: 0, combo: 0, maxCombo: 0,
     counts: { PERFECT: 0, GOOD: 0, BAD: 0, MISS: 0 },
     judges: [], laneFlash: new Array(LANES).fill(0), pressed: new Array(LANES).fill(0),
     maxScore: n ? Array.from({ length: n }, (_, i) => 1000 * (1 + Math.floor((i + 1) / 10))).reduce((a, b) => a + b, 0) : 1,
-    best: highscore.load(song.id, diff),
+    best: highscore.load(chartId, song, diff),
     src, startCtx: audioCtx.currentTime + COUNTDOWN_S, ended: false, endAt: null,
     clockCt: audioCtx.currentTime, clockPerf: performance.now(),
     pointers: new Map(), comboPulse: 0, retired: false, raf: 0, last: performance.now(),
@@ -701,7 +718,7 @@ function eventSongTime(e) {
 //  ・同時押し補正: 境界に指を寝かせた1タップで、両隣にほぼ同時刻のノーツがあれば2レーンとも判定する（CHORD_ASSIST）
 const EDGE_ASSIST = 0.25;
 const CHORD_ASSIST = 0.35;
-const CHORD_GAP = 0.08; // 同時押しとみなす、2ノーツの時刻差(秒)
+const CHORD_GAP = 0.12; // 同時押しとみなす、2ノーツの時刻差(秒)
 
 function resolveLane(x, y) {
   const yy = clamp(y, Y_TOP, Y_HIT);
@@ -736,7 +753,7 @@ function isChord(laneA, laneB, t) {
   if (laneB < 0) return false;
   const a = nearestNote(laneA, t), b = nearestNote(laneB, t);
   return !!a.note && !!b.note && a.diff <= BAD_MS / 1000 && b.diff <= BAD_MS / 1000
-    && Math.abs(a.note.time - b.note.time) <= CHORD_GAP;
+    && Math.abs(a.note.time - b.note.time) <= CHORD_GAP + 1e-6;
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -1063,7 +1080,7 @@ function showResult(gm) {
   const rank = acc >= 100 ? 'SSS' : acc >= 98 ? 'SS' : acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : acc >= 55 ? 'C' : 'D';
   const rankCol = { SSS: '#ff78ff', SS: '#ffc850', S: '#ffd700', A: '#a0ff6e', B: '#50c8ff', C: '#dcc850', D: '#c85a5a' }[rank];
   const fc = !gm.retired && gm.counts.MISS === 0 && gm.counts.BAD === 0;
-  const newRecord = highscore.save(gm.song.id, gm.diff, gm.score, acc, gm.maxCombo);
+  const newRecord = highscore.save(gm.chartId, gm.score, acc, gm.maxCombo);
 
   $('resTitle').textContent = gm.song.title;
   $('resDiff').textContent = `[${gm.diff}]`;
