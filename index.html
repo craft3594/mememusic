@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#140530">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="memeMusic">
 <title>memeMusic</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -36,6 +36,15 @@
     </label>
     <input id="offset" type="range" min="-200" max="200" step="5" value="0">
     <label class="row">
+      <span>ノーツ速度<small>大きいほど速く落ちてくる</small></span>
+      <output id="speedVal">6</output>
+    </label>
+    <input id="speed" type="range" min="1" max="10" step="1" value="6">
+    <label class="row">
+      <span>とけねこモード<small>ノーツがとけねこになる</small></span>
+      <input id="toke" type="checkbox">
+    </label>
+    <label class="row">
       <span>CASUAL<small>空打ちでコンボが切れない</small></span>
       <input id="casual" type="checkbox">
     </label>
@@ -56,6 +65,7 @@
 
 <div id="play" hidden>
   <canvas id="stage"></canvas>
+  <div id="rotate"><div class="rot-icon">⟳</div><p>スマホを横向きにしてください</p></div>
 </div>
 
 <main id="result" hidden>

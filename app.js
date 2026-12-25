@@ -1,13 +1,7 @@
 'use strict';
 
 // ── 定数（PC版 game.py と同じ判定・スコア）────────────────
-const W = 720;
-const LANES = 4, LANE_W = 165, LANE_GAP = 4;
-const TOTAL_W = LANES * LANE_W + (LANES - 1) * LANE_GAP;
-const LANE_X0 = (W - TOTAL_W) / 2;
-const NOTE_H = 26, RECEPTOR_R = 44, FALL_SEC = 1.45;
-// 画面の縦横比で変わる値（resizeCanvas で更新）。落下時間は常に FALL_SEC
-let H = 960, HIT_Y = 790, NOTE_SPEED = HIT_Y / FALL_SEC, SAFE_TOP = 0;
+const LANES = 4;
 const PERFECT_MS = 60, GOOD_MS = 120, BAD_MS = 180;
 const LANE_COLORS = ['#50a0ff', '#50ffa0', '#ffc83c', '#ff50a0'];
 const KEYS = { d: 0, f: 1, j: 2, k: 3 };
@@ -16,23 +10,25 @@ const DIFF_COLORS = { EASY: '#50b4ff', NORMAL: '#64c864', HARD: '#ffb432', EXPER
 const COUNTDOWN_S = 3;
 
 const $ = (id) => document.getElementById(id);
-const laneX = (i) => LANE_X0 + i * (LANE_W + LANE_GAP);
-const laneCx = (i) => laneX(i) + LANE_W / 2;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // ── 設定 ────────────────────────────────────────────────
 const settings = {
   offset: 0,
   casual: false,
+  speed: 6,
+  toke: false,
   load() {
     try {
       const s = JSON.parse(localStorage.getItem('settings') || '{}');
       this.offset = Number(s.offset) || 0;
       this.casual = !!s.casual;
+      this.speed = clamp(Number(s.speed) || 6, 1, 10);
+      this.toke = !!s.toke;
     } catch (_) { /* 無視 */ }
   },
   save() {
-    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, casual: this.casual })); }
+    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, casual: this.casual, speed: this.speed, toke: this.toke })); }
     catch (_) { /* 無視 */ }
   },
 };
@@ -227,43 +223,82 @@ function openDetail(song) {
   show('detail');
 }
 
-// ── ゲーム本体 ──────────────────────────────────────────
+// ── ゲーム本体（横向き・奥行きのあるハイウェイ表示）──────────
+const TOKE_COUNT = 21;
+const tokeImgs = [];
+function ensureTokeImages() {
+  if (tokeImgs.length) return;
+  for (let i = 0; i < TOKE_COUNT; i++) {
+    const im = new Image();
+    im.src = `images/toke${i}.png`;
+    tokeImgs.push(im);
+  }
+}
+
 const canvas = $('stage');
 const g = canvas.getContext('2d');
 let game = null;
 let audioCtx = null;
 let bgCanvas = null;
-let fontReady = false;
+
+// 論理座標は高さ720固定。幅は画面の縦横比で決まる。
+// 奥行き: s = 1/(1+K*dt) （dt=判定時刻までの秒数, 手前=1, 奥=S_FAR）。画面座標は s に対して線形。
+const H = 720;
+const S_FAR = 0.42;
+const NOTE_THICK = 34;
+const MISS_LATE = 0.14;
+let W = 1280;
+let NEAR_W = 720, LANE_W = 180, CX = 640, Y_TOP = 76, Y_HIT = 616;
+let FALL_SEC = 1.7, K = 1;
+let SAFE = { t: 0, r: 0, b: 0, l: 0 };
+
+const sOf = (dt) => 1 / (1 + K * dt);
+const yOf = (s) => Y_TOP + (Y_HIT - Y_TOP) * (s - S_FAR) / (1 - S_FAR);
+const laneEdge = (i) => -NEAR_W / 2 + i * LANE_W;
+const laneCx = (i) => CX + laneEdge(i) + LANE_W / 2;
+
+function applyLayout() {
+  NEAR_W = Math.min(820, W * 0.56);
+  LANE_W = NEAR_W / LANES;
+  CX = W / 2;
+  Y_TOP = 76 + SAFE.t;
+  Y_HIT = H - 104 - SAFE.b;
+  FALL_SEC = 2.6 - (settings.speed - 1) * (1.6 / 9);
+  K = (1 / S_FAR - 1) / FALL_SEC;
+}
 
 function safeInsets() {
   const d = document.createElement('div');
-  d.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0';
+  d.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;'
+    + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
   document.body.append(d);
   const cs = getComputedStyle(d);
-  const r = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+  const r = {
+    t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0,
+    b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0,
+  };
   d.remove();
   return r;
 }
 
 function resizeCanvas() {
   const vw = window.innerWidth, vh = window.innerHeight;
-  const newH = clamp(Math.round(W * vh / vw), 960, 1600);
-  if (newH !== H) bgCanvas = null;
-  H = newH;
-  const scale = Math.min(vw / W, vh / H);
+  const scale = vh / H;
+  const newW = clamp(Math.round(vw / scale), 320, 2400);
+  if (newW !== W) bgCanvas = null;
+  W = newW;
   const si = safeInsets();
-  SAFE_TOP = si.top / scale;
-  HIT_Y = H - 170 - si.bottom / scale;
-  NOTE_SPEED = HIT_Y / FALL_SEC;
+  SAFE = { t: si.t / scale, r: si.r / scale, b: si.b / scale, l: si.l / scale };
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.style.width = `${Math.floor(W * scale)}px`;
-  canvas.style.height = `${Math.floor(H * scale)}px`;
-  const pw = Math.round(W * scale * dpr), ph = Math.round(H * scale * dpr);
+  canvas.style.width = `${vw}px`;
+  canvas.style.height = `${vh}px`;
+  const pw = Math.round(vw * dpr), ph = Math.round(vh * dpr);
   if (canvas.width !== pw || canvas.height !== ph) {
     canvas.width = pw;
     canvas.height = ph;
   }
-  g.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  g.setTransform(pw / W, 0, 0, ph / H, 0, 0);
+  applyLayout();
 }
 
 function buildBackground() {
@@ -271,24 +306,24 @@ function buildBackground() {
   c.width = W; c.height = H;
   const x = c.getContext('2d');
   const base = x.createLinearGradient(0, 0, 0, H);
-  base.addColorStop(0, '#140530');
+  base.addColorStop(0, '#0d0322');
   base.addColorStop(1, '#190837');
   x.fillStyle = base;
   x.fillRect(0, 0, W, H);
-  const left = x.createRadialGradient(60, 0, 0, 60, 0, 760);
-  left.addColorStop(0, 'rgba(50,160,255,0.38)');
+  const left = x.createRadialGradient(0, 0, 0, 0, 0, W * 0.7);
+  left.addColorStop(0, 'rgba(50,160,255,0.40)');
   left.addColorStop(1, 'rgba(50,160,255,0)');
   x.fillStyle = left; x.fillRect(0, 0, W, H);
-  const right = x.createRadialGradient(W - 60, 0, 0, W - 60, 0, 760);
-  right.addColorStop(0, 'rgba(190,80,255,0.38)');
+  const right = x.createRadialGradient(W, 0, 0, W, 0, W * 0.7);
+  right.addColorStop(0, 'rgba(190,80,255,0.40)');
   right.addColorStop(1, 'rgba(190,80,255,0)');
   x.fillStyle = right; x.fillRect(0, 0, W, H);
   let seed = 42;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 22; i++) {
-    const bx = 20 + rnd() * (W - 40), by = H / 8 + rnd() * (H * 0.8), br = 20 + rnd() * 60;
+  for (let i = 0; i < 26; i++) {
+    const bx = rnd() * W, by = H * 0.1 + rnd() * H * 0.8, br = 30 + rnd() * 80;
     const gr = x.createRadialGradient(bx, by, 0, bx, by, br);
-    gr.addColorStop(0, `${LANE_COLORS[Math.floor(rnd() * 4)]}33`);
+    gr.addColorStop(0, `${LANE_COLORS[Math.floor(rnd() * 4)]}30`);
     gr.addColorStop(1, 'rgba(0,0,0,0)');
     x.fillStyle = gr;
     x.fillRect(bx - br, by - br, br * 2, br * 2);
@@ -296,20 +331,29 @@ function buildBackground() {
   return c;
 }
 
-function rr(x, y, w, h, r) {
+function poly(pts) {
   g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + w, y, x + w, y + h, r);
-  g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r);
-  g.arcTo(x, y, x + w, y, r);
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
   g.closePath();
 }
 
+const isPortrait = () => window.innerWidth < window.innerHeight;
+
+function waitLandscape() {
+  if (!isPortrait()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const f = () => {
+      if (!isPortrait()) { window.removeEventListener('resize', f); resolve(); }
+    };
+    window.addEventListener('resize', f);
+  });
+}
+
 async function startGame(song, diff) {
-  // iOS は ユーザー操作の中で AudioContext を作成・resume する必要がある
   // iOS: マナーモード(サイレントスイッチ)でも鳴らす
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  // iOS は ユーザー操作の中で AudioContext を作成・resume する必要がある
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state !== 'running') await audioCtx.resume().catch(() => {});
   let buffer;
@@ -320,10 +364,14 @@ async function startGame(song, diff) {
     toast('音声をデコードできませんでした');
     return;
   }
-  if (!bgCanvas) bgCanvas = buildBackground();
+
+  game = null;
+  show('play');
+  await waitLandscape();
+  if (audioCtx.state !== 'running') await audioCtx.resume().catch(() => {});
 
   const chart = song.charts[diff];
-  const notes = chart.notes.map(([time, lane]) => ({ time, lane, hit: false, miss: false }));
+  const notes = chart.notes.map(([time, lane]) => ({ time, lane, hit: false, miss: false, toke: Math.floor(Math.random() * TOKE_COUNT) }));
   const n = notes.length;
   const src = audioCtx.createBufferSource();
   src.buffer = buffer;
@@ -342,7 +390,6 @@ async function startGame(song, diff) {
   };
   src.onended = () => { if (game && game.src === src && game.endAt === null) game.ended = true; };
   src.start(game.startCtx);
-  show('play');
   game.last = performance.now();
   game.raf = requestAnimationFrame(frame);
 }
@@ -418,14 +465,14 @@ function laneFromEvent(e) {
   const r = canvas.getBoundingClientRect();
   const x = ((e.clientX - r.left) / r.width) * W;
   const y = ((e.clientY - r.top) / r.height) * H;
-  return { x, y, lane: clamp(Math.floor((x - LANE_X0) / (LANE_W + LANE_GAP)), 0, LANES - 1) };
+  return { x, y, lane: clamp(Math.floor((x - (CX - NEAR_W / 2)) / LANE_W), 0, LANES - 1) };
 }
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!game || game.endAt !== null) return;
   e.preventDefault();
   const { x, y, lane } = laneFromEvent(e);
-  if (x > W - 100 && y < 100 + SAFE_TOP) { finishGame(true); return; }
+  if (x > W - SAFE.r - 110 && y < SAFE.t + 84) { finishGame(true); return; }
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
   game.pointers.set(e.pointerId, lane);
   press(lane, eventSongTime(e));
@@ -454,19 +501,18 @@ window.addEventListener('resize', () => { if (!$('play').hidden) resizeCanvas();
 
 function update(t, dt) {
   const gm = game;
-  const lead = HIT_Y / NOTE_SPEED;
-  while (gm.idx < gm.notes.length && t >= gm.notes[gm.idx].time - lead) {
+  while (gm.idx < gm.notes.length && t >= gm.notes[gm.idx].time - FALL_SEC) {
     gm.active.push(gm.notes[gm.idx++]);
   }
   for (const a of gm.active) {
-    if (!a.hit && !a.miss && HIT_Y + (t - a.time) * NOTE_SPEED > HIT_Y + NOTE_H * 3) {
+    if (!a.hit && !a.miss && t - a.time > MISS_LATE) {
       a.miss = true;
       gm.combo = 0;
       gm.counts.MISS++;
       gm.judges.push({ kind: 'MISS', lane: a.lane, age: 0 });
     }
   }
-  gm.active = gm.active.filter((a) => !a.hit && HIT_Y + (t - a.time) * NOTE_SPEED < H + 60);
+  gm.active = gm.active.filter((a) => !a.hit && t - a.time < 0.45);
   for (const j of gm.judges) j.age += dt;
   gm.judges = gm.judges.filter((j) => j.age < 0.7);
   for (let i = 0; i < LANES; i++) gm.laneFlash[i] = Math.max(0, gm.laneFlash[i] - dt * 5);
@@ -503,64 +549,129 @@ function draw(t) {
   const gm = game;
   if (!bgCanvas) bgCanvas = buildBackground();
   g.drawImage(bgCanvas, 0, 0);
+  drawTrack(gm, t);
+  drawCombo(gm);
+  drawNotes(gm, t);
+  drawReceptors(gm);
+  drawJudges(gm);
+  drawHud(gm, t);
+}
 
-  // レーン
+function drawTrack(gm, t) {
+  const sBot = S_FAR + (H - Y_TOP) * (1 - S_FAR) / (Y_HIT - Y_TOP);
+  const L = -NEAR_W / 2, R = NEAR_W / 2;
+
+  // 路面（奥ほど薄く）
+  const body = g.createLinearGradient(0, Y_TOP, 0, H);
+  body.addColorStop(0, 'rgba(8,6,30,0)');
+  body.addColorStop(0.25, 'rgba(8,6,30,0.55)');
+  body.addColorStop(1, 'rgba(24,14,60,0.78)');
+  g.fillStyle = body;
+  poly([[CX + L * S_FAR, Y_TOP], [CX + R * S_FAR, Y_TOP], [CX + R * sBot, H], [CX + L * sBot, H]]);
+  g.fill();
+
+  // 押下中のレーンを光らせる
   for (let i = 0; i < LANES; i++) {
-    const x = laneX(i);
-    g.fillStyle = 'rgba(255,255,255,0.035)';
-    g.fillRect(x, 0, LANE_W, H);
-    const f = Math.max(gm.laneFlash[i], gm.pressed[i] ? 0.6 : 0);
-    if (f > 0) {
-      const grd = g.createLinearGradient(0, HIT_Y - 420, 0, HIT_Y);
-      grd.addColorStop(0, `${LANE_COLORS[i]}00`);
-      grd.addColorStop(1, LANE_COLORS[i]);
-      g.globalAlpha = 0.32 * f;
-      g.fillStyle = grd;
-      g.fillRect(x, HIT_Y - 420, LANE_W, 420);
-      g.globalAlpha = 1;
-    }
-  }
-  g.strokeStyle = 'rgba(180,200,255,0.18)';
-  g.lineWidth = 2;
-  for (let i = 0; i <= LANES; i++) {
-    const x = i === 0 ? LANE_X0 : laneX(i - 1) + LANE_W + (i === LANES ? 0 : LANE_GAP / 2);
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
-  }
-  // 判定ライン
-  g.strokeStyle = 'rgba(255,255,255,0.55)';
-  g.lineWidth = 3;
-  g.beginPath(); g.moveTo(LANE_X0 - 8, HIT_Y); g.lineTo(LANE_X0 + TOTAL_W + 8, HIT_Y); g.stroke();
-
-  // ノーツ
-  for (const a of gm.active) {
-    const y = HIT_Y + (t - a.time) * NOTE_SPEED;
-    if (y < -NOTE_H || y > H + NOTE_H) continue;
-    const x = laneX(a.lane) + 3, w = LANE_W - 6;
-    g.globalAlpha = a.miss ? 0.35 : 1;
-    g.shadowColor = LANE_COLORS[a.lane];
-    g.shadowBlur = a.miss ? 0 : 14;
-    const grd = g.createLinearGradient(0, y - NOTE_H / 2, 0, y + NOTE_H / 2);
-    grd.addColorStop(0, '#ffffff');
-    grd.addColorStop(0.35, LANE_COLORS[a.lane]);
-    grd.addColorStop(1, LANE_COLORS[a.lane]);
+    const f = Math.max(gm.laneFlash[i], gm.pressed[i] ? 0.7 : 0);
+    if (f <= 0) continue;
+    const l = laneEdge(i), r = l + LANE_W;
+    const grd = g.createLinearGradient(0, Y_HIT, 0, Y_TOP);
+    grd.addColorStop(0, LANE_COLORS[i]);
+    grd.addColorStop(1, `${LANE_COLORS[i]}00`);
+    g.globalAlpha = 0.38 * f;
     g.fillStyle = grd;
-    rr(x, y - NOTE_H / 2, w, NOTE_H, 10);
+    poly([[CX + l, Y_HIT], [CX + r, Y_HIT], [CX + r * S_FAR, Y_TOP], [CX + l * S_FAR, Y_TOP]]);
     g.fill();
-    g.shadowBlur = 0;
     g.globalAlpha = 1;
   }
 
-  // レセプター
+  // 拍の目安線（手前に流れてくる）
+  const bpm = gm.song.bpm > 40 && gm.song.bpm < 300 ? gm.song.bpm : 120;
+  let spacing = 60 / bpm;
+  while (spacing < 0.3) spacing *= 2;
+  for (let k = Math.ceil(t / spacing); k * spacing - t < FALL_SEC; k++) {
+    const s = sOf(k * spacing - t);
+    const y = yOf(s);
+    if (y > H) continue;
+    g.strokeStyle = `rgba(160,190,255,${0.05 + 0.1 * s})`;
+    g.lineWidth = 1 + s;
+    g.beginPath(); g.moveTo(CX + L * s, y); g.lineTo(CX + R * s, y); g.stroke();
+  }
+
+  // レーン区切り線
+  for (let i = 0; i <= LANES; i++) {
+    const e = laneEdge(i);
+    const edge = i === 0 || i === LANES;
+    g.strokeStyle = edge ? 'rgba(190,210,255,0.55)' : 'rgba(180,200,255,0.2)';
+    g.lineWidth = edge ? 3 : 1.5;
+    g.beginPath(); g.moveTo(CX + e * S_FAR, Y_TOP); g.lineTo(CX + e * sBot, H); g.stroke();
+  }
+
+  // 判定ライン
+  g.strokeStyle = 'rgba(255,255,255,0.7)';
+  g.lineWidth = 4;
+  g.beginPath(); g.moveTo(CX + L - 10, Y_HIT); g.lineTo(CX + R + 10, Y_HIT); g.stroke();
+}
+
+function drawNotes(gm, t) {
+  const trackH = (Y_HIT - Y_TOP) / (1 - S_FAR);
+  const pad = LANE_W * 0.05;
+  for (let n = gm.active.length - 1; n >= 0; n--) {
+    const a = gm.active[n];
+    const dt = a.time - t;
+    const denom = 1 + K * dt;
+    if (denom < 0.25) continue;
+    const s = 1 / denom;
+    const ds = NOTE_THICK * s / trackH;
+    const s1 = s + ds / 2, s2 = s - ds / 2;
+    const y1 = yOf(s1), y2 = yOf(s2);
+    if (y2 > H + 20) continue;
+    const xl = laneEdge(a.lane) + pad, xr = laneEdge(a.lane) + LANE_W - pad;
+    const fade = clamp((FALL_SEC - dt) / (FALL_SEC * 0.16), 0, 1);
+    g.globalAlpha = (a.miss ? 0.35 : 1) * fade;
+
+    if (!a.miss && !settings.toke) {
+      g.fillStyle = `${LANE_COLORS[a.lane]}40`;
+      const gp = 7 * s;
+      poly([[CX + (xl - gp) * s2, y2 - gp], [CX + (xr + gp) * s2, y2 - gp],
+        [CX + (xr + gp) * s1, y1 + gp], [CX + (xl - gp) * s1, y1 + gp]]);
+      g.fill();
+    }
+    const img = settings.toke ? tokeImgs[a.toke] : null;
+    if (img && img.complete && img.naturalWidth) {
+      const size = (xr - xl) * s;
+      const cx = CX + (xl + xr) / 2 * s, cy = yOf(s) - size * 0.25;
+      g.drawImage(img, cx - size / 2, cy - size / 2, size, size);
+      continue;
+    }
+    g.fillStyle = LANE_COLORS[a.lane];
+    poly([[CX + xl * s2, y2], [CX + xr * s2, y2], [CX + xr * s1, y1], [CX + xl * s1, y1]]);
+    g.fill();
+    // 上面のハイライト
+    const sh = s2 + ds * 0.45, yh = yOf(sh);
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    poly([[CX + xl * s2, y2], [CX + xr * s2, y2], [CX + xr * sh, yh], [CX + xl * sh, yh]]);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+function drawReceptors(gm) {
   for (let i = 0; i < LANES; i++) {
     const cx = laneCx(i);
     const on = gm.pressed[i] > 0;
     const f = Math.max(gm.laneFlash[i], on ? 1 : 0);
+    const rx = LANE_W * 0.4, ry = rx * 0.34;
+    g.save();
+    g.translate(cx, Y_HIT);
+    g.scale(1, ry / rx);
     g.beginPath();
-    g.arc(cx, HIT_Y, RECEPTOR_R, 0, Math.PI * 2);
-    g.fillStyle = on ? LANE_COLORS[i] : 'rgba(8,8,22,0.9)';
-    g.globalAlpha = on ? 0.9 : 1;
+    g.arc(0, 0, rx, 0, Math.PI * 2);
+    g.restore();
+    g.fillStyle = on ? LANE_COLORS[i] : 'rgba(8,8,22,0.85)';
+    g.globalAlpha = on ? 0.85 : 1;
     g.shadowColor = LANE_COLORS[i];
-    g.shadowBlur = 8 + 22 * f;
+    g.shadowBlur = 6 + 20 * f;
     g.fill();
     g.shadowBlur = 0;
     g.globalAlpha = 1;
@@ -568,8 +679,9 @@ function draw(t) {
     g.strokeStyle = on ? '#f0f5ff' : LANE_COLORS[i];
     g.stroke();
   }
+}
 
-  // 判定表示
+function drawJudges(gm) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   for (const j of gm.judges) {
@@ -578,11 +690,9 @@ function draw(t) {
     g.globalAlpha = 1 - p * p;
     g.fillStyle = JUDGE_COLORS[j.kind];
     g.font = `${Math.round(30 * (0.7 + 0.3 * pop))}px Dela, sans-serif`;
-    g.fillText(j.kind, laneCx(j.lane), HIT_Y - 90 - p * 28);
+    g.fillText(j.kind, laneCx(j.lane), Y_HIT - 62 - p * 26);
   }
   g.globalAlpha = 1;
-
-  drawHud(t);
 }
 
 function scoreColor(r) {
@@ -591,64 +701,74 @@ function scoreColor(r) {
   return `rgb(${stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * f)).join(',')})`;
 }
 
-function drawHud(t) {
-  const gm = game;
+function drawCombo(gm) {
+  if (gm.combo < 2) return;
+  const s = 1 + gm.comboPulse * 0.18;
+  g.save();
+  g.globalAlpha = 0.9;
+  g.translate(CX, Y_TOP + (Y_HIT - Y_TOP) * 0.4);
+  g.scale(s, s);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillStyle = scoreColor(gm.score / gm.maxScore);
-  g.font = '46px Dela, sans-serif';
-  g.fillText(gm.score.toLocaleString(), W / 2, 62 + SAFE_TOP);
-
-  g.textAlign = 'left';
+  const cr = clamp(gm.combo / 200, 0, 1);
+  g.fillStyle = cr < 0.5 ? `rgb(255,${240 - Math.round(cr * 2 * 100)},${80 - Math.round(cr * 2 * 50)})` : '#dc50ff';
+  g.font = '78px Dela, sans-serif';
+  g.fillText(String(gm.combo), 0, 0);
+  g.fillStyle = 'rgba(230,230,255,0.85)';
   g.font = '20px Dela, sans-serif';
+  g.fillText('COMBO', 0, 50);
+  g.restore();
+}
+
+function drawHud(gm, t) {
+  const left = SAFE.l + 24, right = W - SAFE.r - 24, top = SAFE.t;
+  g.textBaseline = 'middle';
+
+  // 進行バー
+  g.fillStyle = 'rgba(255,255,255,0.12)';
+  g.fillRect(0, top, W, 5);
+  g.fillStyle = '#7ab4ff';
+  g.fillRect(0, top, W * clamp(t / gm.song.duration, 0, 1), 5);
+
+  // 曲名・難易度
+  g.textAlign = 'left';
+  g.font = '22px Dela, sans-serif';
   g.fillStyle = '#c8c8dc';
   let title = gm.song.title;
-  while (title.length > 1 && g.measureText(title).width > W - 200) title = title.slice(0, -1);
-  g.fillText(title === gm.song.title ? title : `${title}…`, 16, 22 + SAFE_TOP);
+  const maxW = Math.max(120, CX - NEAR_W * 0.5 - left - 20);
+  while (title.length > 1 && g.measureText(title).width > maxW) title = title.slice(0, -1);
+  g.fillText(title === gm.song.title ? title : `${title}…`, left, top + 30);
   g.font = '16px Dela, sans-serif';
   g.fillStyle = DIFF_COLORS[gm.diff] || '#ccc';
-  g.fillText(`[${gm.diff}] ${stars(gm.star)}${settings.casual ? '  CASUAL' : ''}`, 16, 46 + SAFE_TOP);
+  g.fillText(`[${gm.diff}] ${stars(gm.star)}`, left, top + 58);
+  if (settings.casual) {
+    g.fillStyle = '#64dcff';
+    g.fillText('CASUAL', left, top + 82);
+  }
+
+  // スコア
+  g.textAlign = 'right';
+  g.fillStyle = scoreColor(gm.score / gm.maxScore);
+  g.font = '44px Dela, sans-serif';
+  g.fillText(gm.score.toLocaleString(), right - 64, top + 44);
   if (gm.best) {
-    g.textAlign = 'center';
     g.fillStyle = 'rgba(200,200,230,0.7)';
-    g.fillText(`BEST ${gm.best.score.toLocaleString()}`, W / 2, 98 + SAFE_TOP);
+    g.font = '16px Dela, sans-serif';
+    g.fillText(`BEST ${gm.best.score.toLocaleString()}`, right - 64, top + 80);
   }
 
   // 終了ボタン
   g.textAlign = 'center';
-  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.fillStyle = 'rgba(255,255,255,0.6)';
   g.font = '34px Dela, sans-serif';
-  g.fillText('✕', W - 42, 38 + SAFE_TOP);
-
-  // コンボ
-  if (gm.combo >= 2) {
-    const s = 1 + gm.comboPulse * 0.18;
-    g.save();
-    g.translate(W / 2, H * 0.36);
-    g.scale(s, s);
-    const cr = clamp(gm.combo / 200, 0, 1);
-    g.fillStyle = cr < 0.5 ? `rgb(255,${240 - Math.round(cr * 2 * 100)},${80 - Math.round(cr * 2 * 50)})` : '#dc50ff';
-    g.font = '84px Dela, sans-serif';
-    g.fillText(String(gm.combo), 0, 0);
-    g.fillStyle = 'rgba(230,230,255,0.8)';
-    g.font = '22px Dela, sans-serif';
-    g.fillText('COMBO', 0, 58);
-    g.restore();
-  }
+  g.fillText('✕', right - 18, top + 40);
 
   // カウントダウン
   if (t < 0) {
     g.fillStyle = '#fff';
-    g.textAlign = 'center';
     g.font = '150px Dela, sans-serif';
-    g.fillText(String(Math.ceil(-t)), W / 2, H / 2);
+    g.fillText(String(Math.ceil(-t)), CX, H * 0.4);
   }
-
-  // 進行バー
-  g.fillStyle = 'rgba(255,255,255,0.12)';
-  g.fillRect(0, SAFE_TOP, W, 6);
-  g.fillStyle = '#7ab4ff';
-  g.fillRect(0, SAFE_TOP, W * clamp(t / gm.song.duration, 0, 1), 6);
 }
 
 // ── リザルト ────────────────────────────────────────────
@@ -704,6 +824,22 @@ function bindUi() {
     offVal.textContent = `${settings.offset} ms`;
     settings.save();
   });
+  const spd = $('speed'), spdVal = $('speedVal');
+  spd.value = settings.speed;
+  spdVal.textContent = String(settings.speed);
+  spd.addEventListener('input', () => {
+    settings.speed = Number(spd.value);
+    spdVal.textContent = String(settings.speed);
+    settings.save();
+  });
+  const tk = $('toke');
+  tk.checked = settings.toke;
+  if (settings.toke) ensureTokeImages();
+  tk.addEventListener('change', () => {
+    settings.toke = tk.checked;
+    if (settings.toke) ensureTokeImages();
+    settings.save();
+  });
   const cas = $('casual');
   cas.checked = settings.casual;
   cas.addEventListener('change', () => { settings.casual = cas.checked; settings.save(); });
@@ -722,7 +858,7 @@ function bindUi() {
 async function init() {
   settings.load();
   bindUi();
-  try { await document.fonts.load('20px Dela'); fontReady = true; } catch (_) { /* 無視 */ }
+  try { await document.fonts.load('20px Dela'); } catch (_) { /* 無視 */ }
   await renderHome();
   show('home');
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

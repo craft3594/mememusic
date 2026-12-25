@@ -1,7 +1,8 @@
-const CACHE = 'memeMusic-v1';
+const CACHE = 'memeMusic-v3';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/DelaGothicOne-Regular.ttf',
+  ...Array.from({ length: 21 }, (_, i) => `images/toke${i}.png`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
