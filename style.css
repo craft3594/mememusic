@@ -220,3 +220,7 @@ body.pc-blocked main, body.pc-blocked #play, body.pc-blocked #toast { display: n
 .pause-actions { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
 .pause-actions .btn { min-width: 170px; font-size: 17px; }
 #resumeCount { font-size: 120px; color: #fff; text-shadow: 0 0 30px rgba(122, 180, 255, 0.8); }
+
+.help-link { color: var(--accent); }
+.help-link.block { display: block; margin: 18px 0 0; padding: 14px; text-align: center; text-decoration: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font-size: 14px; }

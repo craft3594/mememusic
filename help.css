@@ -1,0 +1,41 @@
+/* 遊び方ページ（style.css に重ねて使う） */
+html, body { height: auto; }
+.help-page { -webkit-user-select: text; user-select: text; }
+.help { max-width: 720px; line-height: 1.85; font-size: 14px; }
+.help h1 { margin: 18px 0 8px; }
+.help h2 {
+  margin: 34px 0 12px; padding-bottom: 8px; font-size: 19px; color: var(--text);
+  border-bottom: 1px solid var(--line); scroll-margin-top: 12px;
+}
+.help h3 { margin: 22px 0 6px; font-size: 15px; color: var(--accent); }
+.help p { margin: 8px 0; }
+.help ul, .help ol { margin: 8px 0; padding-left: 1.4em; }
+.help li { margin: 5px 0; }
+.help b { color: #fff; }
+.help small { color: var(--sub); }
+.help .lead { color: var(--sub); }
+.help .back { display: inline-block; text-decoration: none; line-height: 22px; }
+.help .back-bottom { display: block; margin-top: 36px; text-align: center; text-decoration: none; line-height: 22px; }
+
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 20px 0 4px; }
+.toc a {
+  padding: 10px 14px; font-size: 13px; color: var(--text); text-decoration: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+
+.note { padding: 10px 14px; font-size: 13px; color: var(--sub); background: var(--panel); border-left: 4px solid var(--accent); border-radius: 8px; }
+.note.warn { border-left-color: #ffb86b; }
+
+.steps, .defs { margin: 10px 0; }
+.steps dt, .defs dt { margin-top: 12px; font-size: 14px; color: var(--accent); }
+.steps dd, .defs dd { margin: 2px 0 0; padding-left: 0; }
+
+table { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); }
+th { color: var(--sub); font-weight: normal; font-size: 12px; }
+.j-p td:first-child { color: #fff050; } .j-g td:first-child { color: #50dc78; }
+.j-b td:first-child { color: #dc8c3c; } .j-m td:first-child { color: #e05a5a; }
+table.rank td:nth-child(odd) { color: #ffd34d; width: 12%; }
+table.rank td { border-bottom: 0; padding: 4px 8px; }
+
+@media (orientation: landscape) { .toc { grid-template-columns: repeat(4, 1fr); } }
