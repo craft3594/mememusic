@@ -146,7 +146,6 @@ function toast(msg) {
 }
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 
 // ── ホーム（曲一覧）────────────────────────────────────
 let currentSong = null;
@@ -210,13 +209,10 @@ function openDetail(song) {
     const l = document.createElement('div');
     l.className = 'diff-name';
     l.textContent = d;
-    const st = document.createElement('div');
-    st.className = 'diff-star';
-    st.textContent = stars(c.star);
     const sc = document.createElement('div');
     sc.className = 'diff-score';
-    sc.textContent = hs ? `BEST ${hs.score.toLocaleString()}  (${hs.acc.toFixed(1)}%)` : `${c.notes.length} notes`;
-    b.append(l, st, sc);
+    sc.textContent = hs ? `${c.notes.length} notes  ·  BEST ${hs.score.toLocaleString()} (${hs.acc.toFixed(1)}%)` : `${c.notes.length} notes`;
+    b.append(l, sc);
     b.addEventListener('click', () => startGame(song, d));
 
     const row = document.createElement('div');
@@ -412,7 +408,7 @@ async function openRanking(song, diff, from) {
   const ctx = { song, diff, from };
   rankingCtx = ctx;
   $('rankTitle').textContent = song.title;
-  $('rankDiff').textContent = `[${diff}] ${stars(song.charts[diff].star)}`;
+  $('rankDiff').textContent = `[${diff}]`;
   $('rankDiff').style.color = DIFF_COLORS[diff] || '#ccc';
   $('rankStatus').textContent = '読み込み中…';
   $('rankList').textContent = '';
@@ -696,32 +692,45 @@ function eventSongTime(e) {
   return songNow() - delta;
 }
 
-// タップ位置 → レーン。見た目の道(奥行きで狭くなる)に沿って判定し、
-// 境界付近は両隣のうちタイミングが近いノーツのあるレーンを選ぶ。
+// タップ位置 → レーン。見た目の道(奥行きで狭くなる)に沿って判定する。
+//  ・境界付近: 両隣のうちタイミングが近いノーツのあるレーンを選ぶ（EDGE_ASSIST）
+//  ・同時押し補正: 境界に指を寝かせた1タップで、両隣にほぼ同時刻のノーツがあれば2レーンとも判定する（CHORD_ASSIST）
 const EDGE_ASSIST = 0.25;
+const CHORD_ASSIST = 0.35;
+const CHORD_GAP = 0.08; // 同時押しとみなす、2ノーツの時刻差(秒)
 
 function resolveLane(x, y) {
   const yy = clamp(y, Y_TOP, Y_HIT);
   const s = S_FAR + (yy - Y_TOP) * (1 - S_FAR) / (Y_HIT - Y_TOP);
   const pos = clamp(((x - CX) / s + NEAR_W / 2) / LANE_W, 0, LANES - 1e-6);
   const lane = Math.floor(pos), frac = pos - lane;
-  const alt = frac < EDGE_ASSIST ? lane - 1 : frac > 1 - EDGE_ASSIST ? lane + 1 : -1;
-  return { lane, alt: alt >= 0 && alt < LANES ? alt : -1 };
+  const side = (th) => (frac < th ? lane - 1 : frac > 1 - th ? lane + 1 : -1);
+  const valid = (l) => (l >= 0 && l < LANES ? l : -1);
+  return { lane, alt: valid(side(EDGE_ASSIST)), chordAlt: valid(side(CHORD_ASSIST)) };
 }
 
-function nearestDiff(lane, t) {
-  let best = Infinity;
+function nearestNote(lane, t) {
+  let best = null, bd = Infinity;
   for (const a of game.active) {
     if (a.lane !== lane || a.hit || a.miss) continue;
-    best = Math.min(best, Math.abs(t - a.time));
+    const d = Math.abs(t - a.time);
+    if (d < bd) { bd = d; best = a; }
   }
-  return best;
+  return { note: best, diff: bd };
 }
 
 function pickLane(lane, alt, t) {
   if (alt < 0) return lane;
-  const da = nearestDiff(alt, t);
-  return da <= BAD_MS / 1000 && da < nearestDiff(lane, t) ? alt : lane;
+  const da = nearestNote(alt, t).diff;
+  return da <= BAD_MS / 1000 && da < nearestNote(lane, t).diff ? alt : lane;
+}
+
+// 隣り合う2レーンに、判定内でほぼ同時刻のノーツがあるか
+function isChord(laneA, laneB, t) {
+  if (laneB < 0) return false;
+  const a = nearestNote(laneA, t), b = nearestNote(laneB, t);
+  return !!a.note && !!b.note && a.diff <= BAD_MS / 1000 && b.diff <= BAD_MS / 1000
+    && Math.abs(a.note.time - b.note.time) <= CHORD_GAP;
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -733,14 +742,14 @@ canvas.addEventListener('pointerdown', (e) => {
   if (x > W - SAFE.r - 110 && y < SAFE.t + 84) { finishGame(true); return; }
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
   const t = eventSongTime(e);
-  const { lane, alt } = resolveLane(x, y);
-  const chosen = pickLane(lane, alt, t);
-  game.pointers.set(e.pointerId, chosen);
-  press(chosen, t);
+  const { lane, alt, chordAlt } = resolveLane(x, y);
+  const lanes = isChord(lane, chordAlt, t) ? [lane, chordAlt] : [pickLane(lane, alt, t)];
+  game.pointers.set(e.pointerId, lanes);
+  for (const l of lanes) press(l, t);
 });
 const upHandler = (e) => {
   if (!game || !game.pointers.has(e.pointerId)) return;
-  release(game.pointers.get(e.pointerId));
+  for (const l of game.pointers.get(e.pointerId)) release(l);
   game.pointers.delete(e.pointerId);
 };
 canvas.addEventListener('pointerup', upHandler);
@@ -1001,7 +1010,7 @@ function drawHud(gm, t) {
   g.fillText(title === gm.song.title ? title : `${title}…`, left, top + 30);
   g.font = '16px Dela, sans-serif';
   g.fillStyle = DIFF_COLORS[gm.diff] || '#ccc';
-  g.fillText(`[${gm.diff}] ${stars(gm.star)}`, left, top + 58);
+  g.fillText(`[${gm.diff}]`, left, top + 58);
   if (settings.casual) {
     g.fillStyle = '#64dcff';
     g.fillText('CASUAL', left, top + 82);
@@ -1042,7 +1051,7 @@ function showResult(gm) {
   const newRecord = highscore.save(gm.song.id, gm.diff, gm.score, acc, gm.maxCombo);
 
   $('resTitle').textContent = gm.song.title;
-  $('resDiff').textContent = `[${gm.diff}] ${stars(gm.star)}`;
+  $('resDiff').textContent = `[${gm.diff}]`;
   $('resDiff').style.color = DIFF_COLORS[gm.diff] || '#ccc';
   $('resRank').textContent = rank;
   $('resRank').style.color = rankCol;
