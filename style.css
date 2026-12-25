@@ -209,3 +209,14 @@ input[type=text]:focus { border-color: var(--accent); }
 #pcblock h2 { font-size: 22px; color: var(--text); }
 #pcblock p { margin: 8px 0 0; font-size: 14px; line-height: 1.9; color: var(--sub); }
 body.pc-blocked main, body.pc-blocked #play, body.pc-blocked #toast { display: none !important; }
+
+/* 一時停止 */
+#pause {
+  position: absolute; inset: 0; z-index: 4; display: grid; place-items: center;
+  background: rgba(10, 2, 24, 0.82);
+}
+#pauseMenu { text-align: center; }
+#pauseMenu h2 { margin: 0 0 22px; font-size: 26px; color: var(--text); }
+.pause-actions { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.pause-actions .btn { min-width: 170px; font-size: 17px; }
+#resumeCount { font-size: 120px; color: #fff; text-shadow: 0 0 30px rgba(122, 180, 255, 0.8); }

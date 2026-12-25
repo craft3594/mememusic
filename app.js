@@ -18,6 +18,7 @@ const settings = {
   speed: 6,
   toke: false,
   gap: 3,
+  line: 5,
   load() {
     try {
       const s = JSON.parse(localStorage.getItem('settings') || '{}');
@@ -25,10 +26,11 @@ const settings = {
       this.speed = clamp(Number(s.speed) || 6, 1, 10);
       this.toke = !!s.toke;
       this.gap = s.gap === undefined ? 3 : clamp(Math.round(Number(s.gap)) || 0, 0, 10);
+      this.line = s.line === undefined ? 5 : clamp(Math.round(Number(s.line)) || 0, 0, 10);
     } catch (_) { /* 無視 */ }
   },
   save() {
-    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, speed: this.speed, toke: this.toke, gap: this.gap })); }
+    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, speed: this.speed, toke: this.toke, gap: this.gap, line: this.line })); }
     catch (_) { /* 無視 */ }
   },
 };
@@ -500,7 +502,7 @@ function applyLayout() {
   LANE_W = (NEAR_W - GAP) / LANES;
   CX = W / 2;
   Y_TOP = 76 + SAFE.t;
-  Y_HIT = H - 104 - SAFE.b;
+  Y_HIT = H - SAFE.b - (70 + settings.line * 16); // 設定で上下（0: 下寄り 〜 10: 上寄り）
   FALL_SEC = 2.6 - (settings.speed - 1) * (1.6 / 9);
   K = (1 / S_FAR - 1) / FALL_SEC;
 }
@@ -605,6 +607,7 @@ async function startGame(song, diff) {
 
   const chartId = await chartIdOf(song, diff);
   game = null;
+  $('pause').hidden = true;
   show('play');
   await waitLandscape();
   if (audioCtx.state !== 'running') await audioCtx.resume().catch(() => {});
@@ -625,6 +628,7 @@ async function startGame(song, diff) {
     best: highscore.load(chartId, song, diff),
     src, startCtx: audioCtx.currentTime + COUNTDOWN_S, ended: false, endAt: null,
     clockCt: audioCtx.currentTime, clockPerf: performance.now(),
+    paused: false, pauseT: 0, resumeTimer: 0,
     pointers: new Map(), comboPulse: 0, retired: false, raf: 0, last: performance.now(),
   };
   src.onended = () => { if (game && game.src === src && game.endAt === null) game.ended = true; };
@@ -743,12 +747,12 @@ function isChord(laneA, laneB, t) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (!game || game.endAt !== null) return;
+  if (!game || game.endAt !== null || game.paused) return;
   e.preventDefault();
   const r = canvas.getBoundingClientRect();
   const x = ((e.clientX - r.left) / r.width) * W;
   const y = ((e.clientY - r.top) / r.height) * H;
-  if (x > W - SAFE.r - 110 && y < SAFE.t + 84) { finishGame(true); return; }
+  if (x > W - SAFE.r - 110 && y < SAFE.t + 84) { pauseGame(); return; }
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
   const t = eventSongTime(e);
   const { lane, alt, chordAlt } = resolveLane(x, y);
@@ -767,9 +771,9 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
   if (!game || $('play').hidden || e.repeat) return;
-  if (e.key === 'Escape') { finishGame(true); return; }
+  if (e.key === 'Escape') { pauseGame(); return; }
   const lane = KEYS[e.key.toLowerCase()];
-  if (lane !== undefined && game.endAt === null) press(lane, songNow());
+  if (lane !== undefined && game.endAt === null && !game.paused) press(lane, songNow());
 });
 window.addEventListener('keyup', (e) => {
   if (!game || $('play').hidden) return;
@@ -803,6 +807,7 @@ function frame(now) {
   if (!gm) return;
   const dt = Math.min((now - gm.last) / 1000, 0.1);
   gm.last = now;
+  if (gm.paused) { draw(gm.pauseT); gm.raf = requestAnimationFrame(frame); return; }
   const t = songNow();
   update(t, dt);
   draw(t);
@@ -813,9 +818,50 @@ function frame(now) {
   gm.raf = requestAnimationFrame(frame);
 }
 
+// ── 一時停止 ─────────────────────────────────────────
+// 音の進み(AudioContext)ごと止めるので、曲もノーツも判定もその場で止まる
+function pauseGame() {
+  const gm = game;
+  if (!gm || gm.endAt !== null || gm.paused) return;
+  gm.paused = true;
+  gm.pauseT = songNow();
+  gm.pointers.clear();
+  gm.pressed.fill(0);
+  audioCtx.suspend().catch(() => {});
+  $('pauseMenu').hidden = false;
+  $('resumeCount').hidden = true;
+  $('pause').hidden = false;
+}
+
+// 再開は3秒のカウントダウンのあと（いきなり流れ出して取りこぼさないように）
+function resumeGame() {
+  const gm = game;
+  if (!gm || !gm.paused || gm.resumeTimer) return;
+  let n = 3;
+  const label = $('resumeCount');
+  $('pauseMenu').hidden = true;
+  label.hidden = false;
+  label.textContent = String(n);
+  gm.resumeTimer = setInterval(() => {
+    if (--n > 0) { label.textContent = String(n); return; }
+    clearInterval(gm.resumeTimer);
+    gm.resumeTimer = 0;
+    audioCtx.resume().catch(() => {}).then(() => {
+      if (game !== gm || gm.endAt !== null) return;
+      gm.clockCt = audioCtx.currentTime;
+      gm.clockPerf = performance.now();
+      gm.last = performance.now();
+      gm.paused = false;
+      $('pause').hidden = true;
+    });
+  }, 1000);
+}
+
 function finishGame(retired) {
   const gm = game;
   if (!gm || gm.endAt !== null) return;
+  clearInterval(gm.resumeTimer);
+  $('pause').hidden = true;
   gm.endAt = performance.now();
   gm.retired = retired;
   cancelAnimationFrame(gm.raf);
@@ -949,7 +995,7 @@ function drawReceptors(gm) {
     const cx = laneCx(i);
     const on = gm.pressed[i] > 0;
     const f = Math.max(gm.laneFlash[i], on ? 1 : 0);
-    const rx = Math.min(LANE_W * 0.4, 120), ry = rx * 0.34;
+    const rx = Math.min(LANE_W * 0.46, 150), ry = rx * 0.42;
     g.save();
     g.translate(cx, Y_HIT);
     g.scale(1, ry / rx);
@@ -978,7 +1024,7 @@ function drawJudges(gm) {
     g.globalAlpha = 1 - p * p;
     g.fillStyle = JUDGE_COLORS[j.kind];
     g.font = `${Math.round(30 * (0.7 + 0.3 * pop))}px Dela, sans-serif`;
-    g.fillText(j.kind, laneCx(j.lane), Y_HIT - 62 - p * 26);
+    g.fillText(j.kind, laneCx(j.lane), Y_HIT - 78 - p * 26);
   }
   g.globalAlpha = 1;
 }
@@ -1041,11 +1087,11 @@ function drawHud(gm, t) {
     g.fillText(`BEST ${gm.best.score.toLocaleString()}`, right - 64, top + 80);
   }
 
-  // 終了ボタン
+  // 一時停止ボタン
+  g.fillStyle = 'rgba(255,255,255,0.7)';
+  g.fillRect(right - 30, top + 16, 9, 28);
+  g.fillRect(right - 15, top + 16, 9, 28);
   g.textAlign = 'center';
-  g.fillStyle = 'rgba(255,255,255,0.6)';
-  g.font = '34px Dela, sans-serif';
-  g.fillText('✕', right - 18, top + 40);
 
   // カウントダウン
   if (t < 0) {
@@ -1140,6 +1186,8 @@ function bindUi() {
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameInput.blur(); });
   $('player').hidden = !RANKING_API;
 
+  $('resumeBtn').addEventListener('click', resumeGame);
+  $('quitBtn').addEventListener('click', () => finishGame(true));
   $('retryBtn').addEventListener('click', () => startGame(game.song, game.diff));
   $('resBackBtn').addEventListener('click', () => { game = null; openDetail(currentSong); });
   $('resHomeBtn').addEventListener('click', async () => { game = null; await renderHome(); show('home'); });
@@ -1169,6 +1217,14 @@ function bindUi() {
     gpVal.textContent = gapLabel();
     settings.save();
   });
+  const ln = $('line'), lnVal = $('lineVal');
+  ln.value = settings.line;
+  lnVal.textContent = String(settings.line);
+  ln.addEventListener('input', () => {
+    settings.line = Number(ln.value);
+    lnVal.textContent = String(settings.line);
+    settings.save();
+  });
   const tk = $('toke');
   tk.checked = settings.toke;
   if (settings.toke) ensureTokeImages();
@@ -1185,7 +1241,7 @@ function bindUi() {
     if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(Array.from(e.dataTransfer.files));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && game && !$('play').hidden && game.endAt === null) finishGame(true);
+    if (document.hidden && game && !$('play').hidden && game.endAt === null) pauseGame();
   });
 }
 

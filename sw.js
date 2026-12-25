@@ -1,4 +1,4 @@
-const CACHE = 'memeMusic-v11';
+const CACHE = 'memeMusic-v12';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/DelaGothicOne-Regular.ttf',
