@@ -75,8 +75,6 @@ h2 { margin: 0; font-size: 17px; color: var(--sub); }
 .card:active { background: rgba(255, 255, 255, 0.12); }
 .card-title { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .card-meta { margin-top: 6px; font-size: 12px; color: var(--sub); }
-.chips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font-size: 11px; padding: 3px 9px; border: 1px solid currentColor; border-radius: 999px; }
 
 .settings { padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 6px; font-size: 15px; }
@@ -200,3 +198,13 @@ input[type=text]:focus { border-color: var(--accent); }
   .res-score { font-size: 32px; margin: 4px 0 8px; }
   .res-online { margin-bottom: 6px; }
 }
+
+/* PCなど、タッチが主な入力でない端末では遊べない */
+#pcblock {
+  position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 24px; text-align: center; background: var(--bg);
+}
+#pcblock .pc-ico { font-size: 64px; }
+#pcblock h2 { font-size: 22px; color: var(--text); }
+#pcblock p { margin: 8px 0 0; font-size: 14px; line-height: 1.9; color: var(--sub); }
+body.pc-blocked main, body.pc-blocked #play, body.pc-blocked #toast { display: none !important; }

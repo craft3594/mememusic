@@ -57,10 +57,6 @@
       <span>とけねこモード<small>ノーツがとけねこになる</small></span>
       <input id="toke" type="checkbox">
     </label>
-    <label class="row">
-      <span>CASUAL<small>空打ちでコンボが切れない</small></span>
-      <input id="casual" type="checkbox">
-    </label>
   </section>
   <input id="fileInput" type="file" multiple hidden>
 </main>
@@ -71,7 +67,6 @@
   <p id="detailMeta" class="meta"></p>
   <div id="diffList" class="diffs"></div>
   <div class="detail-actions">
-    <button id="importBtn2" class="btn ghost">別の譜面を読み込む</button>
     <button id="deleteBtn" class="btn danger">この曲を削除</button>
   </div>
 </main>
@@ -112,6 +107,12 @@
     <button id="resHomeBtn" class="btn ghost">曲一覧</button>
   </div>
 </main>
+
+<div id="pcblock" hidden>
+  <div class="pc-ico">📱</div>
+  <h2>スマホ専用です</h2>
+  <p>このゲームは、スマホ・タブレットの<br>タッチ操作で遊ぶ前提で作られています。<br>スマホでこのページを開いてください。</p>
+</div>
 
 <div id="toast" role="status"></div>
 <script src="app.js"></script>

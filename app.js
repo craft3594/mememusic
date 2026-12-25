@@ -15,7 +15,6 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // ── 設定 ────────────────────────────────────────────────
 const settings = {
   offset: 0,
-  casual: false,
   speed: 6,
   toke: false,
   gap: 3,
@@ -23,14 +22,13 @@ const settings = {
     try {
       const s = JSON.parse(localStorage.getItem('settings') || '{}');
       this.offset = Number(s.offset) || 0;
-      this.casual = !!s.casual;
       this.speed = clamp(Number(s.speed) || 6, 1, 10);
       this.toke = !!s.toke;
       this.gap = s.gap === undefined ? 3 : clamp(Math.round(Number(s.gap)) || 0, 0, 10);
     } catch (_) { /* 無視 */ }
   },
   save() {
-    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, casual: this.casual, speed: this.speed, toke: this.toke, gap: this.gap })); }
+    try { localStorage.setItem('settings', JSON.stringify({ offset: this.offset, speed: this.speed, toke: this.toke, gap: this.gap })); }
     catch (_) { /* 無視 */ }
   },
 };
@@ -180,17 +178,8 @@ async function renderHome() {
     t.textContent = s.title;
     const m = document.createElement('div');
     m.className = 'card-meta';
-    m.textContent = `${fmtTime(s.duration)}  ·  BPM ${Math.round(s.bpm)}`;
-    const chips = document.createElement('div');
-    chips.className = 'chips';
-    for (const d of s.diffs) {
-      const c = document.createElement('span');
-      c.className = 'chip';
-      c.textContent = d;
-      c.style.color = DIFF_COLORS[d] || '#ccc';
-      chips.append(c);
-    }
-    li.append(t, m, chips);
+    m.textContent = fmtTime(s.duration);
+    li.append(t, m);
     li.addEventListener('click', () => openDetail(s));
     list.append(li);
   }
@@ -215,7 +204,7 @@ async function openDetail(song) {
   currentSong = song;
   const chartIds = await Promise.all(song.diffs.map((d) => chartIdOf(song, d)));
   $('detailTitle').textContent = song.title;
-  $('detailMeta').textContent = `${fmtTime(song.duration)}  ·  BPM ${Math.round(song.bpm)}`;
+  $('detailMeta').textContent = fmtTime(song.duration);
   const box = $('diffList');
   box.textContent = '';
   for (const [i, d] of song.diffs.entries()) {
@@ -395,7 +384,6 @@ async function submitResult(gm, acc) {
   $('resRankBtn').hidden = true;
   if (!RANKING_API || gm.retired) return;
   $('resRankBtn').hidden = false;
-  if (gm.casual) { line.textContent = 'CASUALモードの記録はランキングに登録されません'; return; }
   if (!player.name) { line.textContent = '曲一覧でプレイヤー名を入力すると、ランキングに登録できます'; return; }
 
   line.textContent = 'ランキングに送信中…';
@@ -638,7 +626,6 @@ async function startGame(song, diff) {
     src, startCtx: audioCtx.currentTime + COUNTDOWN_S, ended: false, endAt: null,
     clockCt: audioCtx.currentTime, clockPerf: performance.now(),
     pointers: new Map(), comboPulse: 0, retired: false, raf: 0, last: performance.now(),
-    casual: settings.casual,
   };
   src.onended = () => { if (game && game.src === src && game.endAt === null) game.ended = true; };
   src.start(game.startCtx);
@@ -669,7 +656,6 @@ function tryHit(lane, t) {
     if (d < bestDiff) { bestDiff = d; best = a; }
   }
   const whiff = () => {
-    if (settings.casual) return;
     gm.combo = 0;
     gm.judges.push({ kind: 'BAD', lane, age: 0 });
   };
@@ -1043,10 +1029,6 @@ function drawHud(gm, t) {
   g.font = '16px Dela, sans-serif';
   g.fillStyle = DIFF_COLORS[gm.diff] || '#ccc';
   g.fillText(`[${gm.diff}]`, left, top + 58);
-  if (settings.casual) {
-    g.fillStyle = '#64dcff';
-    g.fillText('CASUAL', left, top + 82);
-  }
 
   // スコア
   g.textAlign = 'right';
@@ -1135,7 +1117,6 @@ function bindUi() {
     if (files.length) await handleFiles(files);
   });
   $('importBtn').addEventListener('click', () => input.click());
-  $('importBtn2').addEventListener('click', () => input.click());
   $('backBtn').addEventListener('click', () => show('home'));
   $('deleteBtn').addEventListener('click', async () => {
     if (!currentSong || !confirm(`「${currentSong.title}」を削除しますか？`)) return;
@@ -1196,9 +1177,6 @@ function bindUi() {
     if (settings.toke) ensureTokeImages();
     settings.save();
   });
-  const cas = $('casual');
-  cas.checked = settings.casual;
-  cas.addEventListener('change', () => { settings.casual = cas.checked; settings.save(); });
 
   // 他アプリ（LINE等）から開いた場合や、ドラッグ&ドロップ
   window.addEventListener('dragover', (e) => e.preventDefault());
@@ -1211,7 +1189,19 @@ function bindUi() {
   });
 }
 
+// タッチが主な入力でない端末（PCなど）では遊べないようにする。
+// 開発用に localhost だけは除外する。
+function isUnsupportedDevice() {
+  if (LOCAL_HOSTS.includes(location.hostname)) return false;
+  return !window.matchMedia('(pointer: coarse)').matches;
+}
+
 async function init() {
+  if (isUnsupportedDevice()) {
+    document.body.classList.add('pc-blocked');
+    $('pcblock').hidden = false;
+    return;
+  }
   settings.load();
   player.load();
   bindUi();
