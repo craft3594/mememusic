@@ -1,4 +1,4 @@
-const CACHE = 'memeMusic-v14';
+const CACHE = 'memeMusic-v15';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'help.html', 'help.css', 'manifest.webmanifest',
   'fonts/DelaGothicOne-Regular.ttf',
@@ -24,7 +24,7 @@ self.addEventListener('fetch', (e) => {
   // ランキングAPIなど他オリジンへの通信は触らない（古い結果をキャッシュから返さないため）
   if (new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' }) // 公開直後でも古いファイルをHTTPキャッシュから返さない
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
