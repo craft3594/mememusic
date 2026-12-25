@@ -22,6 +22,14 @@
     <button id="importBtn" class="btn primary">＋ 譜面を読み込む</button>
   </header>
 
+  <section id="player" class="player" hidden>
+    <label class="row" for="playerName">
+      <span>プレイヤー名<small>ランキングに表示されます（16文字まで）</small></span>
+    </label>
+    <input id="playerName" type="text" maxlength="16" placeholder="名前を入力" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+    <p id="nameStatus" class="name-status" role="status"></p>
+  </section>
+
   <p id="empty" class="empty">
     まだ曲がありません。<br>
     友達から受け取った <b>.memechart</b> ファイルを<br>「譜面を読み込む」から選んでください。
@@ -63,6 +71,15 @@
   </div>
 </main>
 
+<main id="ranking" hidden>
+  <button id="rankBackBtn" class="btn ghost">← 戻る</button>
+  <h2 id="rankTitle" class="song-title"></h2>
+  <p id="rankDiff" class="rank-diff"></p>
+  <p id="rankStatus" class="meta" role="status"></p>
+  <ol id="rankList" class="rank-list"></ol>
+  <p id="rankMe" class="rank-me"></p>
+</main>
+
 <div id="play" hidden>
   <canvas id="stage"></canvas>
   <div id="rotate"><div class="rot-icon">⟳</div><p>スマホを横向きにしてください</p></div>
@@ -74,6 +91,7 @@
   <div id="resRank" class="res-rank"></div>
   <p id="resFlag" class="res-flag"></p>
   <div class="res-score"><span id="resScore">0</span><em id="resNew" hidden>NEW RECORD!</em></div>
+  <p id="resOnline" class="res-online" role="status"></p>
   <dl class="res-stats">
     <div><dt>ACCURACY</dt><dd id="resAcc"></dd></div>
     <div><dt>MAX COMBO</dt><dd id="resCombo"></dd></div>
@@ -84,6 +102,7 @@
   </dl>
   <div class="res-actions">
     <button id="retryBtn" class="btn primary">もう一度</button>
+    <button id="resRankBtn" class="btn ghost" hidden>🏆 ランキング</button>
     <button id="resBackBtn" class="btn ghost">難易度選択</button>
     <button id="resHomeBtn" class="btn ghost">曲一覧</button>
   </div>

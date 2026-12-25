@@ -100,6 +100,47 @@ input[type=checkbox] { width: 26px; height: 26px; accent-color: #a855f7; }
 .diff-score { grid-column: 1 / -1; font-size: 12px; color: var(--sub); }
 .detail-actions { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* プレイヤー名 */
+.player { margin: 0 0 18px; padding: 14px 18px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.player .row { margin: 0 0 8px; }
+input[type=text] {
+  width: 100%; font: inherit; font-size: 16px; color: var(--text); padding: 12px 14px; min-height: 48px;
+  background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); border-radius: 12px; outline: none;
+  -webkit-user-select: text; user-select: text; -webkit-appearance: none; appearance: none;
+}
+input[type=text]:focus { border-color: var(--accent); }
+.name-status { margin: 8px 0 0; min-height: 16px; font-size: 11px; color: var(--sub); line-height: 1.5; }
+.name-status.ok { color: #6ee89a; }
+.name-status.warn { color: #ffb86b; }
+
+/* 難易度 + ランキングボタン */
+.diff-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.rank-btn {
+  display: grid; place-items: center; gap: 2px; min-width: 64px; padding: 8px 10px;
+  font: inherit; font-size: 10px; color: var(--sub); cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+}
+.rank-btn span { font-size: 22px; line-height: 1; }
+.rank-btn:active { transform: scale(0.96); }
+
+/* ランキング画面 */
+.rank-diff { margin: 0 0 4px; font-size: 14px; }
+.rank-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
+.rank-list li {
+  display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 4px 10px;
+  padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.rank-list li.me { border-color: var(--accent); background: rgba(122, 180, 255, 0.16); }
+.rk-no { font-size: 17px; text-align: center; color: var(--sub); }
+.rank-list li:nth-child(1) .rk-no { color: #ffd34d; font-size: 21px; }
+.rank-list li:nth-child(2) .rk-no { color: #d4dbe8; font-size: 19px; }
+.rank-list li:nth-child(3) .rk-no { color: #e0a070; font-size: 19px; }
+.rk-name { font-size: 15px; overflow-wrap: anywhere; line-height: 1.4; }
+.rk-score { font-size: 16px; text-align: right; }
+.rk-sub { grid-column: 2 / -1; font-size: 11px; color: var(--sub); }
+.rank-me { margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--accent); }
+.res-online { margin: 0 0 16px; min-height: 18px; font-size: 13px; color: var(--accent); line-height: 1.5; }
+
 #play {
   position: fixed; inset: 0; background: #0a0218; touch-action: none; overflow: hidden;
 }
@@ -141,19 +182,22 @@ input[type=checkbox] { width: 26px; height: 26px; accent-color: #a855f7; }
   main { max-width: 1040px; padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: max(20px, env(safe-area-inset-bottom)); }
   #home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0 24px; align-content: start; }
   #home .top { grid-column: 1 / -1; margin-bottom: 14px; }
-  #home .list, #home .empty { grid-column: 1; margin-top: 0; }
-  #home .settings { grid-column: 2; grid-row: 2 / span 2; align-self: start; }
+  #home .list, #home .empty { grid-column: 1; grid-row: 2 / span 2; margin-top: 0; }
+  #home .player { grid-column: 2; grid-row: 2; align-self: start; }
+  #home .settings { grid-column: 2; grid-row: 3; align-self: start; }
   #detail { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-content: start; }
   #detail #backBtn { grid-column: 1 / -1; justify-self: start; }
   #detail .song-title, #detail .meta, #detail .detail-actions { grid-column: 1; }
   #detail .song-title { margin: 10px 0 4px; font-size: 19px; }
   #detail .diffs { grid-column: 2; grid-row: 2 / span 4; }
+  #ranking { max-width: 640px; }
   #result { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-content: center; justify-items: center; }
   #result > * { grid-column: 1; }
   #result .res-stats, #result .res-actions { grid-column: 2; width: 100%; }
   #result .res-stats { grid-row: 1 / span 4; margin: 0 0 14px; }
-  #result .res-actions { grid-row: 5 / span 2; grid-template-columns: repeat(3, 1fr); }
+  #result .res-actions { grid-row: 5 / span 2; grid-template-columns: repeat(2, 1fr); }
   #result .res-actions .btn { padding: 12px 6px; font-size: 13px; }
   .res-rank { font-size: 72px; }
   .res-score { font-size: 32px; margin: 4px 0 8px; }
+  .res-online { margin-bottom: 6px; }
 }

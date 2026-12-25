@@ -131,7 +131,7 @@ async function importBuffer(buf) {
 }
 
 // ── 画面切り替え ────────────────────────────────────────
-const screens = ['home', 'detail', 'play', 'result'];
+const screens = ['home', 'detail', 'ranking', 'play', 'result'];
 function show(name) {
   for (const s of screens) $(s).hidden = s !== name;
   if (name === 'play') resizeCanvas();
@@ -218,9 +218,243 @@ function openDetail(song) {
     sc.textContent = hs ? `BEST ${hs.score.toLocaleString()}  (${hs.acc.toFixed(1)}%)` : `${c.notes.length} notes`;
     b.append(l, st, sc);
     b.addEventListener('click', () => startGame(song, d));
-    box.append(b);
+
+    const row = document.createElement('div');
+    row.className = 'diff-row';
+    row.append(b);
+    if (RANKING_API) {
+      const r = document.createElement('button');
+      r.className = 'rank-btn';
+      r.setAttribute('aria-label', `${d} のランキング`);
+      const ico = document.createElement('span');
+      ico.textContent = '🏆';
+      r.append(ico, 'RANKING');
+      r.addEventListener('click', () => openRanking(song, d, 'detail'));
+      row.append(r);
+    }
+    box.append(row);
   }
   show('detail');
+}
+
+// ── オンラインランキング（Cloudflare Workers + D1）──────────
+// 曲 × 難易度（譜面の内容のハッシュ）ごとに、プレイヤー1人につきベストスコア1件。
+// 名前はサーバー側でプレイヤーIDに紐づくので、改名すると全ランキングに反映される。
+const PROD_API = 'https://mememusic-ranking.area-score.workers.dev';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+const RANKING_API = LOCAL_HOSTS.includes(location.hostname) ? 'http://127.0.0.1:8787' : PROD_API;
+const NAME_MAX = 16;
+const RE_INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+// この端末のプレイヤー。secret は端末だけが持つ合言葉で、サーバーにはハッシュしか保存されない
+const player = {
+  id: '', secret: '', name: '', synced: '',
+  load() {
+    try {
+      const p = JSON.parse(localStorage.getItem('player') || '{}');
+      this.id = typeof p.id === 'string' ? p.id : '';
+      this.secret = typeof p.secret === 'string' ? p.secret : '';
+      this.name = typeof p.name === 'string' ? p.name : '';
+      this.synced = typeof p.synced === 'string' ? p.synced : '';
+    } catch (_) { /* 無視 */ }
+  },
+  save() {
+    try { localStorage.setItem('player', JSON.stringify({ id: this.id, secret: this.secret, name: this.name, synced: this.synced })); }
+    catch (_) { /* 無視 */ }
+  },
+  ensureIdentity() {
+    if (this.id && this.secret) return;
+    this.id = crypto.randomUUID();
+    this.secret = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    this.synced = '';
+    this.save();
+  },
+};
+
+function cleanName(raw) {
+  const n = String(raw).normalize('NFC').replace(RE_INVISIBLE, '').replace(/\s+/g, ' ').trim();
+  return Array.from(n).slice(0, NAME_MAX).join('');
+}
+
+async function api(path, body) {
+  const init = { signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined };
+  if (body) Object.assign(init, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(RANKING_API + path, init);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* 無視 */ }
+  if (!res.ok) {
+    const e = new Error((data && data.error) || `HTTP ${res.status}`);
+    e.status = res.status;
+    throw e;
+  }
+  return data;
+}
+
+// 通信できなかった/混雑/サーバー側の一時エラーは、あとで再送すれば成功し得る
+const isRetryable = (e) => !e.status || e.status === 429 || e.status >= 500;
+
+// 名前をサーバーへ反映する。'ok' | 'offline'（あとで再試行）| 'rejected'
+async function syncName() {
+  if (!RANKING_API || !player.name) return 'ok';
+  player.ensureIdentity();
+  if (player.synced === player.name) return 'ok';
+  try {
+    await api('/api/players', { id: player.id, secret: player.secret, name: player.name });
+    player.synced = player.name;
+    player.save();
+    return 'ok';
+  } catch (e) {
+    return isRetryable(e) ? 'offline' : 'rejected';
+  }
+}
+
+// 譜面ID: 曲名・難易度・ノーツ内容のハッシュ。同じ .memechart なら全員同じ値になる
+const chartIdCache = new Map();
+function chartIdOf(song, diff) {
+  const key = `${song.id}|${diff}`;
+  if (!chartIdCache.has(key)) {
+    chartIdCache.set(key, (async () => {
+      const text = `${song.title}\n${diff}\n${JSON.stringify(song.charts[diff].notes)}`;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      return toHex(new Uint8Array(digest).slice(0, 16));
+    })());
+  }
+  return chartIdCache.get(key);
+}
+
+// 送信できなかったスコアは端末に保存し、次に起動/プレイしたときに再送する（譜面ごとにベストだけ）
+const pending = {
+  load() {
+    try {
+      const a = JSON.parse(localStorage.getItem('pendingScores') || '[]');
+      return Array.isArray(a) ? a : [];
+    } catch (_) { return []; }
+  },
+  save(list) {
+    try { localStorage.setItem('pendingScores', JSON.stringify(list)); } catch (_) { /* 無視 */ }
+  },
+  add(entry) {
+    const list = this.load();
+    const old = list.find((x) => x.chartId === entry.chartId);
+    if (old && old.score >= entry.score) return;
+    this.save(list.filter((x) => x.chartId !== entry.chartId).concat(entry));
+  },
+  remove(chartId) { this.save(this.load().filter((x) => x.chartId !== chartId)); },
+};
+
+async function postScore(entry) {
+  player.ensureIdentity();
+  const sync = await syncName();
+  if (sync !== 'ok') {
+    const e = new Error(sync === 'offline' ? 'offline' : '名前を登録できませんでした');
+    if (sync === 'rejected') e.status = 400;
+    throw e;
+  }
+  return api('/api/scores', { playerId: player.id, secret: player.secret, ...entry });
+}
+
+let flushing = false;
+async function flushPending() {
+  if (!RANKING_API || !player.name || flushing) return;
+  flushing = true;
+  try {
+    for (const entry of pending.load()) {
+      try {
+        await postScore(entry);
+        pending.remove(entry.chartId);
+      } catch (e) {
+        if (isRetryable(e)) break;
+        pending.remove(entry.chartId); // 恒久的に拒否される送信は捨てる
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+let resultFor = null; // いま表示中のリザルトのゲーム（古い応答で表示を上書きしないため）
+
+async function submitResult(gm, acc) {
+  const line = $('resOnline');
+  line.textContent = '';
+  $('resRankBtn').hidden = true;
+  if (!RANKING_API || gm.retired) return;
+  $('resRankBtn').hidden = false;
+  if (gm.casual) { line.textContent = 'CASUALモードの記録はランキングに登録されません'; return; }
+  if (!player.name) { line.textContent = '曲一覧でプレイヤー名を入力すると、ランキングに登録できます'; return; }
+
+  line.textContent = 'ランキングに送信中…';
+  const entry = {
+    chartId: await chartIdOf(gm.song, gm.diff),
+    title: gm.song.title, difficulty: gm.diff, noteCount: gm.notes.length,
+    score: gm.score, acc, maxCombo: gm.maxCombo, counts: { ...gm.counts },
+  };
+  try {
+    const r = await postScore(entry);
+    if (resultFor !== gm) return;
+    line.textContent = r.updated
+      ? `🏆 ランキング ${r.rank}位 / ${r.total}人`
+      : `自己ベストを更新できませんでした（現在 ${r.rank}位 / ${r.total}人）`;
+    pending.remove(entry.chartId);
+  } catch (e) {
+    if (isRetryable(e)) pending.add(entry);
+    if (resultFor !== gm) return;
+    line.textContent = isRetryable(e)
+      ? 'オンラインに接続できませんでした。次に接続できたときに自動で送信します'
+      : `ランキングに登録できませんでした（${e.message}）`;
+  }
+}
+
+let rankingCtx = null;
+
+async function openRanking(song, diff, from) {
+  const ctx = { song, diff, from };
+  rankingCtx = ctx;
+  $('rankTitle').textContent = song.title;
+  $('rankDiff').textContent = `[${diff}] ${stars(song.charts[diff].star)}`;
+  $('rankDiff').style.color = DIFF_COLORS[diff] || '#ccc';
+  $('rankStatus').textContent = '読み込み中…';
+  $('rankList').textContent = '';
+  $('rankMe').textContent = '';
+  show('ranking');
+  try {
+    const q = new URLSearchParams({ chartId: await chartIdOf(song, diff), limit: '50' });
+    if (player.id) q.set('playerId', player.id);
+    const data = await api(`/api/ranking?${q}`);
+    if (rankingCtx !== ctx) return;
+    renderRanking(data);
+  } catch (e) {
+    if (rankingCtx !== ctx) return;
+    $('rankStatus').textContent = 'ランキングを取得できません。オンラインか確認してください';
+  }
+}
+
+function renderRanking(data) {
+  const list = $('rankList');
+  list.textContent = '';
+  $('rankStatus').textContent = data.entries.length ? `${data.total}人が参加` : 'まだ記録がありません。最初の記録を作ろう！';
+  for (const e of data.entries) {
+    const li = document.createElement('li');
+    if (e.me) li.className = 'me';
+    const no = document.createElement('span');
+    no.className = 'rk-no';
+    no.textContent = String(e.rank);
+    const name = document.createElement('span');
+    name.className = 'rk-name';
+    name.textContent = e.name;
+    const sc = document.createElement('span');
+    sc.className = 'rk-score';
+    sc.textContent = e.score.toLocaleString();
+    const sub = document.createElement('span');
+    sub.className = 'rk-sub';
+    sub.textContent = `ACC ${e.acc.toFixed(2)}%  ·  MAX COMBO ${e.maxCombo}`;
+    li.append(no, name, sc, sub);
+    list.append(li);
+  }
+  if (data.me && !data.entries.some((e) => e.me)) {
+    $('rankMe').textContent = `あなたの順位: ${data.me.rank}位（${data.me.score.toLocaleString()}）`;
+  }
 }
 
 // ── ゲーム本体（横向き・奥行きのあるハイウェイ表示）──────────
@@ -258,7 +492,7 @@ const laneEdge = (i) => -NEAR_W / 2 + i * LANE_W;
 const laneCx = (i) => CX + laneEdge(i) + LANE_W / 2;
 
 function applyLayout() {
-  NEAR_W = Math.min(820, W * 0.56);
+  NEAR_W = Math.min(W * 0.86, W - 2 * (Math.max(SAFE.l, SAFE.r) + 20));
   LANE_W = NEAR_W / LANES;
   CX = W / 2;
   Y_TOP = 76 + SAFE.t;
@@ -387,6 +621,7 @@ async function startGame(song, diff) {
     src, startCtx: audioCtx.currentTime + COUNTDOWN_S, ended: false, endAt: null,
     clockCt: audioCtx.currentTime, clockPerf: performance.now(),
     pointers: new Map(), comboPulse: 0, retired: false, raf: 0, last: performance.now(),
+    casual: settings.casual,
   };
   src.onended = () => { if (game && game.src === src && game.endAt === null) game.ended = true; };
   src.start(game.startCtx);
@@ -461,21 +696,47 @@ function eventSongTime(e) {
   return songNow() - delta;
 }
 
-function laneFromEvent(e) {
-  const r = canvas.getBoundingClientRect();
-  const x = ((e.clientX - r.left) / r.width) * W;
-  const y = ((e.clientY - r.top) / r.height) * H;
-  return { x, y, lane: clamp(Math.floor((x - (CX - NEAR_W / 2)) / LANE_W), 0, LANES - 1) };
+// タップ位置 → レーン。見た目の道(奥行きで狭くなる)に沿って判定し、
+// 境界付近は両隣のうちタイミングが近いノーツのあるレーンを選ぶ。
+const EDGE_ASSIST = 0.25;
+
+function resolveLane(x, y) {
+  const yy = clamp(y, Y_TOP, Y_HIT);
+  const s = S_FAR + (yy - Y_TOP) * (1 - S_FAR) / (Y_HIT - Y_TOP);
+  const pos = clamp(((x - CX) / s + NEAR_W / 2) / LANE_W, 0, LANES - 1e-6);
+  const lane = Math.floor(pos), frac = pos - lane;
+  const alt = frac < EDGE_ASSIST ? lane - 1 : frac > 1 - EDGE_ASSIST ? lane + 1 : -1;
+  return { lane, alt: alt >= 0 && alt < LANES ? alt : -1 };
+}
+
+function nearestDiff(lane, t) {
+  let best = Infinity;
+  for (const a of game.active) {
+    if (a.lane !== lane || a.hit || a.miss) continue;
+    best = Math.min(best, Math.abs(t - a.time));
+  }
+  return best;
+}
+
+function pickLane(lane, alt, t) {
+  if (alt < 0) return lane;
+  const da = nearestDiff(alt, t);
+  return da <= BAD_MS / 1000 && da < nearestDiff(lane, t) ? alt : lane;
 }
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!game || game.endAt !== null) return;
   e.preventDefault();
-  const { x, y, lane } = laneFromEvent(e);
+  const r = canvas.getBoundingClientRect();
+  const x = ((e.clientX - r.left) / r.width) * W;
+  const y = ((e.clientY - r.top) / r.height) * H;
   if (x > W - SAFE.r - 110 && y < SAFE.t + 84) { finishGame(true); return; }
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
-  game.pointers.set(e.pointerId, lane);
-  press(lane, eventSongTime(e));
+  const t = eventSongTime(e);
+  const { lane, alt } = resolveLane(x, y);
+  const chosen = pickLane(lane, alt, t);
+  game.pointers.set(e.pointerId, chosen);
+  press(chosen, t);
 });
 const upHandler = (e) => {
   if (!game || !game.pointers.has(e.pointerId)) return;
@@ -639,7 +900,7 @@ function drawNotes(gm, t) {
     }
     const img = settings.toke ? tokeImgs[a.toke] : null;
     if (img && img.complete && img.naturalWidth) {
-      const size = (xr - xl) * s;
+      const size = Math.min(xr - xl, H * 0.27) * s;
       const cx = CX + (xl + xr) / 2 * s, cy = yOf(s) - size * 0.25;
       g.drawImage(img, cx - size / 2, cy - size / 2, size, size);
       continue;
@@ -661,7 +922,7 @@ function drawReceptors(gm) {
     const cx = laneCx(i);
     const on = gm.pressed[i] > 0;
     const f = Math.max(gm.laneFlash[i], on ? 1 : 0);
-    const rx = LANE_W * 0.4, ry = rx * 0.34;
+    const rx = Math.min(LANE_W * 0.4, 120), ry = rx * 0.34;
     g.save();
     g.translate(cx, Y_HIT);
     g.scale(1, ry / rx);
@@ -735,7 +996,7 @@ function drawHud(gm, t) {
   g.font = '22px Dela, sans-serif';
   g.fillStyle = '#c8c8dc';
   let title = gm.song.title;
-  const maxW = Math.max(120, CX - NEAR_W * 0.5 - left - 20);
+  const maxW = Math.max(120, CX - NEAR_W * S_FAR / 2 - left - 20);
   while (title.length > 1 && g.measureText(title).width > maxW) title = title.slice(0, -1);
   g.fillText(title === gm.song.title ? title : `${title}…`, left, top + 30);
   g.font = '16px Dela, sans-serif';
@@ -792,9 +1053,39 @@ function showResult(gm) {
   $('resCombo').textContent = String(gm.maxCombo);
   for (const k of ['PERFECT', 'GOOD', 'BAD', 'MISS']) $(`res${k}`).textContent = String(gm.counts[k]);
   show('result');
+  resultFor = gm;
+  submitResult(gm, acc);
 }
 
 // ── 初期化 ──────────────────────────────────────────────
+function setNameStatus(text, cls = '') {
+  const el = $('nameStatus');
+  el.textContent = text;
+  el.className = cls ? `name-status ${cls}` : 'name-status';
+}
+
+async function commitName() {
+  const input = $('playerName');
+  const name = cleanName(input.value);
+  input.value = name;
+  if (name !== player.name) {
+    player.name = name;
+    player.save();
+  }
+  if (!name) { setNameStatus('名前が空のため、ランキングには登録されません', 'warn'); return; }
+  setNameStatus('反映中…');
+  const r = await syncName();
+  if (player.name !== name) return; // 反映中にさらに変更された
+  if (r === 'ok') {
+    setNameStatus('✓ ランキングの名前に反映しました', 'ok');
+    flushPending();
+  } else if (r === 'offline') {
+    setNameStatus('オンラインに接続できません。接続できたときに反映します', 'warn');
+  } else {
+    setNameStatus('名前を反映できませんでした。別の名前を試してください', 'warn');
+  }
+}
+
 function bindUi() {
   const input = $('fileInput');
   input.addEventListener('change', async () => {
@@ -812,6 +1103,21 @@ function bindUi() {
     await renderHome();
     show('home');
   });
+  $('rankBackBtn').addEventListener('click', () => {
+    const ctx = rankingCtx;
+    rankingCtx = null;
+    if (ctx && ctx.from === 'result' && game) show('result');
+    else openDetail(currentSong || (ctx && ctx.song));
+  });
+  $('resRankBtn').addEventListener('click', () => { if (game) openRanking(game.song, game.diff, 'result'); });
+
+  // プレイヤー名（変更するとサーバー側の全ランキングの表示名も変わる）
+  const nameInput = $('playerName');
+  nameInput.value = player.name;
+  nameInput.addEventListener('change', commitName);
+  nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameInput.blur(); });
+  $('player').hidden = !RANKING_API;
+
   $('retryBtn').addEventListener('click', () => startGame(game.song, game.diff));
   $('resBackBtn').addEventListener('click', () => { game = null; openDetail(currentSong); });
   $('resHomeBtn').addEventListener('click', async () => { game = null; await renderHome(); show('home'); });
@@ -857,10 +1163,13 @@ function bindUi() {
 
 async function init() {
   settings.load();
+  player.load();
   bindUi();
   try { await document.fonts.load('20px Dela'); } catch (_) { /* 無視 */ }
   await renderHome();
   show('home');
+  // 前回オフラインで反映できなかった名前・スコアがあれば送る
+  if (RANKING_API && player.name) syncName().then((r) => { if (r === 'ok') flushPending(); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

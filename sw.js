@@ -1,4 +1,4 @@
-const CACHE = 'memeMusic-v3';
+const CACHE = 'memeMusic-v5';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/DelaGothicOne-Regular.ttf',
@@ -21,6 +21,8 @@ self.addEventListener('activate', (e) => {
 // ネットワーク優先、失敗時はキャッシュ（更新が即反映され、オフラインでも動く）
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // ランキングAPIなど他オリジンへの通信は触らない（古い結果をキャッシュから返さないため）
+  if (new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {
